@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence
 
@@ -148,6 +149,11 @@ class ReplayBuffer:
         return self._memmap
 
     @property
+    def memmap_dir(self) -> str | os.PathLike | None:
+        """The directory of the files of a memory-mapped buffer."""
+        return self._memmap_dir
+
+    @property
     def device(self) -> Optional[torch.device]:
         """The device whose memory holds the buffer, `None` for the memory of the CPU."""
         return self._device
@@ -276,6 +282,25 @@ class ReplayBuffer:
         else:
             for k, v in data.items():
                 self.buffer[k] = np.empty(shape=(self._buffer_size, self._n_envs, *v.shape[2:]), dtype=v.dtype)
+
+    def copy_files(self, memmap_dir: str | os.PathLike) -> None:
+        """Copy the files of a memory-mapped buffer to `memmap_dir`, and use the copies from now on. A buffer loaded
+        from a checkpoint refers to the files of the run that saved it: this run may be still writing them, and so may
+        the other ones resumed from the same checkpoint. Only the rows written so far are copied."""
+        memmap_dir = Path(memmap_dir)
+        memmap_dir.mkdir(parents=True, exist_ok=True)
+        rows = self._buffer_size if self._env_full.any() else int(self._env_pos.max())
+        # A memory-mapped file that doesn't fit on the disk kills the process when it is written
+        needed = sum(rows * int(np.prod(v.shape[1:])) * np.dtype(v.dtype).itemsize for v in self._buf.values())
+        free = shutil.disk_usage(memmap_dir).free
+        if needed > free:
+            raise RuntimeError(
+                f"The copy of the replay buffer of the checkpoint needs {needed / 2**30:.2f} GB in '{memmap_dir}', but "
+                f"{free / 2**30:.2f} GB are free: set `buffer.memmap_dir` to a directory of another disk"
+            )
+        self._memmap_dir = memmap_dir
+        for k, v in self._buf.items():
+            self._buf[k] = v.copy_to(memmap_dir / f"{k}.memmap", rows)
 
     def to(self, device: str | torch.device | None) -> "ReplayBuffer":
         """The buffer in the memory of `device` (`None`: NumPy arrays in the memory of the CPU), e.g. a buffer loaded

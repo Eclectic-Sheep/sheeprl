@@ -56,6 +56,8 @@ The checkpoints and the replay buffers saved by the release candidates of 1.0 (`
 
 The checkpoints now record the version of sheeprl that saved them (`sheeprl_version`): loading a checkpoint of another major version (or of 0.x, which didn't record it) raises an error that says so, instead of failing while unpickling it. Within a major version the checkpoints stay compatible.
 
+A run resumed from a checkpoint with a memory-mapped replay buffer copies its files to its own log directory (or to `buffer.memmap_dir`), which needs as much space on the disk. In 0.x it went on writing in the files of the stopped run.
+
 ## Reproducibility
 
 A run of 1.0 with the seed of a run of 0.x doesn't play and train the same: e.g. the samplers draw the batches with their own random number generators, in another order.

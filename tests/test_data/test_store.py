@@ -1,4 +1,6 @@
 import pickle
+import shutil
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -7,6 +9,7 @@ import torch
 from sheeprl.data.buffers import ReplayBuffer
 from sheeprl.data.samplers import TransitionSampler
 from sheeprl.data.store import ReplayStore
+from sheeprl.utils.memmap import copied_on_pickle
 
 
 def store(prefetch, device="cpu"):
@@ -82,3 +85,54 @@ def test_an_error_of_the_prefetching_is_raised_by_the_training():
     list(prefetching.batches(1, 4))
     with pytest.raises(RuntimeError, match="sampling failed"):
         list(prefetching.batches(1, 4))
+
+
+def memmap_store(memmap_dir, size=8):
+    storage = ReplayBuffer(size, n_envs=2, memmap=True, memmap_dir=memmap_dir)
+    return ReplayStore(storage, TransitionSampler(seed=0))
+
+
+def observations(store):
+    return np.array(store.storage["observations"])[..., 0]
+
+
+@pytest.mark.parametrize("copied", [False, True], ids=["reference", "copy"])
+@pytest.mark.parametrize("steps", [5, 12], ids=["not full", "full"])
+def test_the_runs_resumed_from_one_checkpoint_have_their_own_memory_mapped_files(tmp_path, copied, steps):
+    # They wrote in the files of the run that saved the checkpoint, and each one read the steps of the others
+    first = memmap_store(tmp_path / "first")
+    add(first, steps, 0)
+    with copied_on_pickle(copied):
+        checkpoint = pickle.dumps(first)
+    at_the_checkpoint = observations(first)
+    add(first, 2, 1000)
+    at_the_end = observations(first)
+
+    runs = [memmap_store(tmp_path / name).load(pickle.loads(checkpoint)) for name in ("second", "third")]
+    written = slice(None) if steps > 8 else slice(steps)
+    for run in runs:
+        # With the data of the checkpoint, or the ones that its files have now
+        expected = at_the_checkpoint if copied else at_the_end
+        assert np.array_equal(observations(run)[written], expected[written])
+    for i, run in enumerate(runs):
+        add(run, 3, 2000 + 100 * i)
+    rows = (steps + np.arange(3)) % 8
+    for i, run in enumerate(runs):
+        assert np.array_equal(observations(run)[rows], 2000 + 100 * i + np.arange(6).reshape(3, 2))
+    assert np.array_equal(observations(first), at_the_end)
+    # The files of the first run are not needed anymore
+    del first
+    shutil.rmtree(tmp_path / "first")
+    assert all(np.isfinite(run.sample(16)["observations"]).all() for run in runs)
+
+
+def test_a_memory_mapped_buffer_is_not_copied_to_a_full_disk(tmp_path, monkeypatch):
+    # The write of a memory-mapped file that doesn't fit on the disk would kill the process without an error
+    first = memmap_store(tmp_path / "first")
+    add(first, 4, 0)
+    # 4 rows of 2 environments of 1 float32
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: SimpleNamespace(free=4 * 2 * 4 - 1))
+    with pytest.raises(RuntimeError, match="set `buffer.memmap_dir` to a directory of another disk"):
+        memmap_store(tmp_path / "second").load(pickle.loads(pickle.dumps(first)))
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: SimpleNamespace(free=4 * 2 * 4))
+    memmap_store(tmp_path / "second").load(pickle.loads(pickle.dumps(first)))

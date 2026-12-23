@@ -255,10 +255,13 @@ class ReplayStore:
         """This store with the storage of `saved`, a store from a checkpoint, and its sampler continuing the generator
         of the sampler of `saved` (and its priorities, with Curious Replay), with its own configuration: e.g. a
         finetuning that loads the buffer of its exploration samples it as configured. The online queue restarts empty,
-        with the steps added from now on."""
+        with the steps added from now on. The files of a memory-mapped storage are copied to the directory of this one
+        (`ReplayBuffer.copy_files`): the runs that start from the same checkpoint don't share them."""
         self.wait()
         self.sampler.continue_from(saved.sampler)
         self.sampler.reset_online(saved.storage)
+        if saved.storage.is_memmap and self.storage.device is None:
+            saved.storage.copy_files(self.storage.memmap_dir)
         # Where this run keeps it (the checkpoints are loaded in the memory of the CPU)
         self.storage = saved.storage.to(self.storage.device)
         return self
@@ -406,4 +409,6 @@ def load_replay_buffer(fabric: Fabric, saved: Any, store: ReplayStore) -> Replay
                 f"but {fabric.world_size} processes are instantiated"
             )
         saved = saved[fabric.global_rank]
+    if saved.storage.is_memmap and store.storage.device is None:
+        fabric.print(f"Copying the replay buffer of the checkpoint to {store.storage.memmap_dir}")
     return store.load(saved)
