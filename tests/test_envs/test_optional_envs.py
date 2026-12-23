@@ -52,3 +52,27 @@ def test_super_mario_is_truncated_only_when_its_time_is_over(import_wrapper, don
     env = module.SuperMarioBrosWrapper.__new__(module.SuperMarioBrosWrapper)
     env.env = SimpleNamespace(step=lambda action: (np.zeros((2, 2, 3), np.uint8), 0.0, done, {"time": time_left}))
     assert env.step(0)[2:4] == (terminated, truncated)
+
+
+def test_the_crafter_environments_play_their_own_worlds_after_the_first_episode(import_wrapper):
+    # The reset at the end of an episode has no seed: it replaced the seed of the environment with `None`, and all the
+    # environments played the same worlds from the second episode on
+    class Env:
+        # As `crafter.Env`: the world of an episode depends on the seed and on the number of the episode
+        def __init__(self, seed):
+            self._seed, self._episode = seed, 0
+
+        def reset(self):
+            self._episode += 1
+            return np.array([hash((self._seed, self._episode)) % (2**31 - 1)])
+
+    module = import_wrapper("sheeprl.envs.crafter", "_IS_CRAFTER_AVAILABLE", {"crafter": {"Env": Env}})
+
+    def worlds(seed):
+        env = module.CrafterWrapper.__new__(module.CrafterWrapper)
+        env.env = Env(None)
+        return [env.reset(seed=s)[0]["rgb"].item() for s in (seed, None, None)]
+
+    first, second = worlds(1), worlds(2)
+    assert len({*first, *second}) == 6
+    assert worlds(1) == first
