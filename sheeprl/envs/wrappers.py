@@ -420,7 +420,7 @@ class ActionsAsObservationWrapper(gym.Wrapper):
             noops = []
             for act, n in zip(noop, self.env.action_space.nvec):
                 noops.append(np.zeros((n,), dtype=np.float32))
-                noops[-1][noop[act]] = 1.0
+                noops[-1][act] = 1.0
             self.noop = np.concatenate(noops, axis=-1)
         else:
             if isinstance(noop, (list, float)):
