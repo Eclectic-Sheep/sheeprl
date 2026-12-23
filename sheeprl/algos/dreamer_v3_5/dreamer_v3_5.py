@@ -494,18 +494,17 @@ def write_latent_states(rb: ReplayBuffer, updates: List[Tuple[np.ndarray, Tensor
 
 
 def step_counters(rb: ReplayBuffer) -> np.ndarray:
-    """The number of steps added to every environment of the buffer, from the identifiers of the steps it holds (0 for
-    an environment without steps): the rows written, not the ones never written, which hold garbage."""
-    counters = np.zeros(rb.n_envs, dtype=np.int64)
+    """The number of steps added to every environment of the buffer, from the identifier of its last step, in the row
+    before its write position (0 for an environment without steps).
+
+    It is not the largest identifier of the buffer: the files of a memory-mapped buffer also hold the steps that the run
+    added after the checkpoint a resumed run starts from."""
     if rb.empty:
-        return counters
-    step_ids = rb[STEP_ID_KEY]
-    step_ids = step_ids.cpu().numpy() if torch.is_tensor(step_ids) else np.asarray(step_ids)
-    written = np.where(rb.env_full, rb.buffer_size, rb.positions)
-    for env in range(rb.n_envs):
-        if written[env] > 0:
-            counters[env] = int(step_ids[: written[env], env, 1].max()) + 1
-    return counters
+        return np.zeros(rb.n_envs, dtype=np.int64)
+    last_ids = rb[STEP_ID_KEY][(rb.positions - 1) % rb.buffer_size, np.arange(rb.n_envs), 1]
+    last_ids = last_ids.cpu().numpy() if torch.is_tensor(last_ids) else np.asarray(last_ids)
+    has_steps = np.logical_or(rb.env_full, rb.positions > 0)
+    return np.where(has_steps, last_ids.astype(np.int64) + 1, 0)
 
 
 @dataclass
