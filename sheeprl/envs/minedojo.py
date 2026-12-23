@@ -202,7 +202,7 @@ class MineDojoWrapper(gym.Env):
                 self._sticky_jump_counter = self._sticky_jump - 1
             # if sticky jump is greater than zero and the agent did not select a jump/sneak/sprint action
             # (0 in the position 2 of the converted actions), then the jump action is repeated
-            if self._sticky_jump_counter > 0 and converted_action[0] == 0:
+            if self._sticky_jump_counter > 0 and converted_action[2] == 0:
                 converted_action[2] = 1
                 # if the agent jumps because of the sticky action, then it goes forward if only if
                 # it has not chosen another movement action (all 0 in the indices 0 and 1 of the converted actions)

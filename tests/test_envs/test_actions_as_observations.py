@@ -124,3 +124,13 @@ def test_actions_as_observation_wrapper_invalid_noop_multidiscrete_n_actions(noo
         RuntimeError, match="The number of noop actions must be equal to the number of actions of the environment"
     ):
         env = ActionsAsObservationWrapper(env, num_stack=3, noop=noop, dilation=2)
+
+
+def test_the_noop_of_every_multidiscrete_action_is_its_one_hot():
+    # The no-op of an action was read as an index of the list of the no-ops: `[1, 0]` gave the one-hots of `[0, 1]`, and
+    # `[0, 2]` raised an `IndexError`
+    env = MultiDiscreteDummyEnv(action_dims=[3, 4])
+    for noop, one_hot in (([1, 0], [0, 1, 0, 1, 0, 0, 0]), ([0, 2], [1, 0, 0, 0, 0, 1, 0])):
+        wrapped = ActionsAsObservationWrapper(env, num_stack=1, noop=noop)
+        assert wrapped.noop.tolist() == one_hot
+        assert wrapped.reset()[0]["action_stack"].tolist() == one_hot

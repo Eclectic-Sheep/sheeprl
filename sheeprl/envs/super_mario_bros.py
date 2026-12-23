@@ -55,7 +55,9 @@ class SuperMarioBrosWrapper(gym.Env):
             action = action.squeeze().item()
         obs, reward, done, info = self.env.step(action)
         converted_obs = {"rgb": obs.copy()}
-        is_timelimit = info.get("time", False)
+        # `time` is the time left on the clock of the game: 0 when the episode ends because the time is over, more when
+        # Mario dies or reaches the flag
+        is_timelimit = info.get("time") == 0
         return converted_obs, reward, done and not is_timelimit, done and is_timelimit, info
 
     def render(self) -> RenderFrame | list[RenderFrame] | None:
