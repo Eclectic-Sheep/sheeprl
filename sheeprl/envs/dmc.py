@@ -232,9 +232,9 @@ class DMCWrapper(gym.Env):
     def reset(
         self, seed: Optional[int] = None, options: Optional[Dict[str, Any]] = None
     ) -> Tuple[Union[Dict[str, np.ndarray], np.ndarray], Dict[str, Any]]:
-        if not isinstance(seed, np.random.RandomState):
-            seed = np.random.RandomState(seed)
-        self.env.task._random = seed
+        # A reset without a seed (the ones at the end of the episodes) goes on with the random numbers of the task
+        if seed is not None:
+            self.env.task._random = seed if isinstance(seed, np.random.RandomState) else np.random.RandomState(seed)
         time_step = self.env.reset()
         self.current_state = _flatten_obs(time_step.observation)
         obs = self._get_obs(time_step)
