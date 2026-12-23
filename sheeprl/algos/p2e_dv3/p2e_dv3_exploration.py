@@ -17,7 +17,7 @@ from sheeprl.algos.dreamer_v3.agent import WorldModel, clip_actions
 from sheeprl.algos.dreamer_v3.dreamer_v3 import behaviour_learning, world_model_learning
 from sheeprl.algos.dreamer_v3.utils import Moments, compute_lambda_values, prepare_obs, test
 from sheeprl.algos.p2e_dv3.agent import build_agent
-from sheeprl.data.buffers import EnvIndependentReplayBuffer, SequentialReplayBuffer
+from sheeprl.data.buffers import EnvIndependentReplayBuffer, SequentialReplayBuffer, load_replay_buffer
 from sheeprl.utils import fs
 from sheeprl.utils.distribution import BernoulliSafeMode, MSEDistribution, TwoHotEncodingDistribution
 from sheeprl.utils.distribution import entropy as policy_entropy
@@ -512,12 +512,7 @@ def main(fabric: Fabric, cfg: dotdict):
         seed=cfg.seed + rank,
     )
     if cfg.checkpoint.resume_from and cfg.buffer.checkpoint:
-        if isinstance(state["rb"], list) and world_size == len(state["rb"]):
-            rb = state["rb"][fabric.global_rank]
-        elif isinstance(state["rb"], EnvIndependentReplayBuffer):
-            rb = state["rb"]
-        else:
-            raise RuntimeError(f"Given {len(state['rb'])}, but {world_size} processes are instantiated")
+        rb = load_replay_buffer(fabric, state["rb"], fs.memmap_dir(cfg, log_dir, fabric.global_rank))
 
     # Global variables
     train_step = 0

@@ -12,7 +12,7 @@ from lightning.fabric import Fabric
 from sheeprl.algos.dreamer_v2.dreamer_v2 import train
 from sheeprl.algos.dreamer_v2.utils import build_buffer, build_optimizer, prepare_obs, sample_batches, test
 from sheeprl.algos.p2e_dv2.agent import build_agent
-from sheeprl.data.buffers import EnvIndependentReplayBuffer, EpisodeBuffer
+from sheeprl.data.buffers import EpisodeBuffer, load_replay_buffer
 from sheeprl.utils import fs
 from sheeprl.utils.env import get_episode_stats, get_vector_env_cls, make_env
 from sheeprl.utils.fabric import get_single_device_fabric
@@ -172,12 +172,7 @@ def main(fabric: Fabric, cfg: dotdict, exploration_cfg: dotdict):
     if (resume_from_checkpoint and cfg.buffer.checkpoint) or (
         not resume_from_checkpoint and cfg.buffer.load_from_exploration and exploration_cfg.buffer.checkpoint
     ):
-        if isinstance(state["rb"], list) and world_size == len(state["rb"]):
-            rb = state["rb"][fabric.global_rank]
-        elif isinstance(state["rb"], (EnvIndependentReplayBuffer, EpisodeBuffer)):
-            rb = state["rb"]
-        else:
-            raise RuntimeError(f"Given {len(state['rb'])}, but {world_size} processes are instantiated")
+        rb = load_replay_buffer(fabric, state["rb"], fs.memmap_dir(cfg, log_dir, fabric.global_rank))
 
     # Global variables
     train_step = 0

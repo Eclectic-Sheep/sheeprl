@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import typing
 import warnings
 from pathlib import Path
@@ -8,6 +9,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Type
 
 import numpy as np
 import torch
+from lightning import Fabric
 from torch import Tensor
 
 from sheeprl.utils.memmap import MemmapArray
@@ -267,6 +269,22 @@ class ReplayBuffer:
                 raise ValueError(
                     f"The data of the key '{k}', of shape {np.shape(v)}, cannot be written in rows of shape {target}"
                 )
+
+    @property
+    def _written_rows(self) -> int:
+        """The first rows of the buffer, which hold every step added: all of them once it is full."""
+        return self._buffer_size if self._full else self._pos
+
+    @property
+    def _written_bytes(self) -> int:
+        return _bytes_of_rows(self._buf, self._written_rows)
+
+    def copy_files(self, memmap_dir: str | os.PathLike) -> None:
+        """Copy the files of a memory-mapped buffer to `memmap_dir`, and use the copies from now on. A buffer loaded
+        from a checkpoint refers to the files of the run that saved it: this run may be still writing them, and so may
+        the other ones resumed from the same checkpoint. Only the rows written so far are copied."""
+        self._memmap_dir = Path(memmap_dir)
+        self._buf = _copy_files(self._buf, self._memmap_dir, self._written_rows)
 
     def _apply_checkpoint_truncation(self) -> None:
         """A memory-mapped buffer is checkpointed by reference to its files (`CheckpointCallback`): the truncation of
@@ -752,6 +770,16 @@ class EnvIndependentReplayBuffer:
     def is_memmap(self) -> Sequence[bool]:
         return tuple([b.is_memmap for b in self.buffer])
 
+    @property
+    def _written_bytes(self) -> int:
+        return sum(b._written_bytes for b in self.buffer)
+
+    def copy_files(self, memmap_dir: str | os.PathLike) -> None:
+        """Copy the files of the memory-mapped buffers of the environments to `memmap_dir`, and use the copies from now
+        on (`ReplayBuffer.copy_files`)."""
+        for i, b in enumerate(self.buffer):
+            b.copy_files(Path(memmap_dir) / f"env_{i}")
+
     def __len__(self) -> int:
         return self.buffer_size
 
@@ -1066,6 +1094,25 @@ class EpisodeBuffer:
     def _capacity(self) -> int:
         """The number of steps of the storage: `buffer_size`, or fewer while an in-memory storage grows."""
         return next(iter(self._storage.values())).shape[0] if len(self._storage) > 0 else 0
+
+    @property
+    def _written_rows(self) -> int:
+        """The first steps of the storage, which hold every stored episode: all of them once the episodes continue from
+        its start."""
+        if len(self._starts) == 0:
+            return 0
+        ends = np.array(self._starts) + np.diff(self._cum_lengths, prepend=0)
+        return int(ends[-1]) if np.all(np.diff(self._starts) > 0) and ends[-1] <= self._capacity else self._capacity
+
+    @property
+    def _written_bytes(self) -> int:
+        return _bytes_of_rows(self._storage, self._written_rows)
+
+    def copy_files(self, memmap_dir: str | os.PathLike) -> None:
+        """Copy the files of a memory-mapped buffer to `memmap_dir`, and use the copies from now on
+        (`ReplayBuffer.copy_files`)."""
+        self._memmap_dir = Path(memmap_dir)
+        self._storage = _copy_files(self._storage, self._memmap_dir, self._written_rows)
 
     def _ranges(self, start: int, length: int) -> Sequence[slice]:
         """The slices of the storage of the `length` steps from `start`: two when they continue from its end."""
@@ -1428,6 +1475,46 @@ class EpisodeBuffer:
         return {
             k: get_tensor(v, dtype=dtype, clone=clone, device=device, from_numpy=from_numpy) for k, v in samples.items()
         }
+
+
+def _bytes_of_rows(arrays: Dict[str, np.ndarray | MemmapArray], rows: int) -> int:
+    """The bytes of the first `rows` rows of all the `arrays`."""
+    return sum(rows * int(np.prod(v.shape[1:])) * np.dtype(v.dtype).itemsize for v in arrays.values())
+
+
+def _copy_files(arrays: Dict[str, MemmapArray], memmap_dir: Path, rows: int) -> Dict[str, MemmapArray]:
+    """The memory-mapped `arrays` on copies of their files in `memmap_dir`, of their first `rows` rows."""
+    memmap_dir.mkdir(parents=True, exist_ok=True)
+    return {k: v.copy_to(memmap_dir / f"{k}.memmap", rows) for k, v in arrays.items()}
+
+
+def load_replay_buffer(
+    fabric: Fabric, saved: Any, memmap_dir: str | os.PathLike
+) -> ReplayBuffer | EnvIndependentReplayBuffer | EpisodeBuffer:
+    """The replay buffer of this process, from the ones saved in a checkpoint (`saved`): the list of the buffers of all
+    the processes, or a single buffer, which every process then starts from.
+
+    The files of a memory-mapped buffer are copied to `memmap_dir`, the directory of the buffer of this run: the runs
+    that start from the same checkpoint (and the one that saved it, if it is still running) don't share them.
+    """
+    if isinstance(saved, list) and len(saved) == fabric.world_size:
+        rb = saved[fabric.global_rank]
+    elif isinstance(saved, (ReplayBuffer, EnvIndependentReplayBuffer, EpisodeBuffer)):
+        rb = saved
+    else:
+        raise RuntimeError(f"Given {len(saved)}, but {fabric.world_size} processes are instantiated")
+    if np.all(rb.is_memmap):
+        fabric.print(f"Copying the replay buffer of the checkpoint to {memmap_dir}")
+        os.makedirs(memmap_dir, exist_ok=True)
+        # A memory-mapped file that doesn't fit on the disk kills the process when it is written
+        needed, free = rb._written_bytes, shutil.disk_usage(memmap_dir).free
+        if needed > free:
+            raise RuntimeError(
+                f"The copy of the replay buffer of the checkpoint needs {needed / 2**30:.2f} GB in '{memmap_dir}', but "
+                f"{free / 2**30:.2f} GB are free: set `buffer.memmap_dir` to a directory of another disk"
+            )
+        rb.copy_files(memmap_dir)
+    return rb
 
 
 def get_tensor(

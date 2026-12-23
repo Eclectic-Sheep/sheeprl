@@ -20,7 +20,7 @@ from sheeprl.algos.sac.loss import critic_loss, policy_loss
 from sheeprl.algos.sac_ae.agent import SACAEAgent, build_agent, tie_actor_optimizer
 from sheeprl.algos.sac_ae.loss import entropy_loss
 from sheeprl.algos.sac_ae.utils import prepare_obs, preprocess_obs, test
-from sheeprl.data.buffers import ReplayBuffer
+from sheeprl.data.buffers import ReplayBuffer, load_replay_buffer
 from sheeprl.models.models import MultiDecoder, MultiEncoder
 from sheeprl.utils import fs
 from sheeprl.utils.compile import compiled, mark_gradient_step
@@ -314,12 +314,7 @@ def main(fabric: Fabric, cfg: dotdict):
         seed=cfg.seed + rank,
     )
     if cfg.checkpoint.resume_from and cfg.buffer.checkpoint:
-        if isinstance(state["rb"], list) and fabric.world_size == len(state["rb"]):
-            rb = state["rb"][fabric.global_rank]
-        elif isinstance(state["rb"], ReplayBuffer):
-            rb = state["rb"]
-        else:
-            raise RuntimeError(f"Given {len(state['rb'])}, but {fabric.world_size} processes are instantiated")
+        rb = load_replay_buffer(fabric, state["rb"], fs.memmap_dir(cfg, log_dir, fabric.global_rank))
 
     # Global variables
     last_train = 0
