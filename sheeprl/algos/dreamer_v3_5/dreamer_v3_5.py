@@ -494,12 +494,15 @@ def write_latent_states(
 
 
 def step_counters(rb: EnvIndependentReplayBuffer) -> np.ndarray:
-    """The number of steps added to the buffer of every environment, from the identifiers of the steps it holds (0 for
-    an empty buffer)."""
+    """The number of steps added to the buffer of every environment, from the identifier of its last step, in the row
+    before its write position (0 for an empty buffer).
+
+    It is not the largest identifier of the buffer: the files of a memory-mapped buffer also hold the steps that the run
+    added after the checkpoint a resumed run starts from, and the rows never written of a buffer hold garbage."""
     counters = np.zeros(rb.n_envs, dtype=np.int64)
     for i, buffer in enumerate(rb.buffer):
         if not buffer.empty:
-            counters[i] = int(np.asarray(buffer[STEP_ID_KEY])[..., 1].max()) + 1
+            counters[i] = int(buffer[STEP_ID_KEY][(buffer._pos - 1) % buffer.buffer_size, 0, 1]) + 1
     return counters
 
 
