@@ -4,6 +4,7 @@ optimizer, the layers, the latent states kept in the replay buffer) behave as th
 from __future__ import annotations
 
 import math
+import pickle
 from typing import Any, Dict
 from unittest import mock
 
@@ -489,6 +490,23 @@ def test_the_latent_states_are_written_back_at_their_steps():
     # The steps added to every buffer, from the identifiers it holds
     assert np.array_equal(dreamer_v3_5.step_counters(rb), counters)
     assert np.array_equal(dreamer_v3_5.step_counters(EnvIndependentReplayBuffer(5, n_envs=2)), [0, 0])
+
+
+@pytest.mark.parametrize("steps", [3, 8], ids=["not full", "full"])
+def test_the_step_counters_of_a_resumed_memory_mapped_buffer_are_the_ones_of_its_checkpoint(tmp_path, steps):
+    # The run goes on for 3 steps after the checkpoint and writes them in the files that the checkpoint refers to: the
+    # largest identifier of the files is not the one of the last step of the checkpoint. The identifiers of the next
+    # steps, and so the rows where their latent states were written back, were ahead of their rows
+    rb = EnvIndependentReplayBuffer(
+        5, n_envs=2, memmap=True, memmap_dir=tmp_path, buffer_cls=SequentialReplayBuffer, seed=0
+    )
+    counters = np.zeros(2, np.int64)
+    add_steps(rb, counters, steps)
+    checkpoint = pickle.dumps(rb)
+    add_steps(rb, counters.copy(), 3)
+    resumed = pickle.loads(checkpoint)
+    assert np.array_equal(dreamer_v3_5.step_counters(resumed), counters)
+    assert [counter % 5 for counter in dreamer_v3_5.step_counters(resumed)] == [b._pos for b in resumed.buffer]
 
 
 def test_the_slow_critic_moves_towards_the_critic():
