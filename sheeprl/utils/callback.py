@@ -24,12 +24,17 @@ class CheckpointCallback:
     def __init__(self, keep_last: int | None = None, memmap_buffer: str = "reference") -> None:
         """
         Args:
-            keep_last: the number of checkpoints to keep, the latest ones (all of them when `None`).
+            keep_last: the number of checkpoints to keep, the latest ones (all of them when `None` or 0).
             memmap_buffer: how the memory-mapped replay buffers are saved (`checkpoint.memmap_buffer`): `reference`
                 saves the paths of their files, `copy` also their data (`sheeprl.utils.memmap.copied_on_pickle`).
         """
         if memmap_buffer not in ("reference", "copy"):
             raise ValueError(f"`memmap_buffer` must be 'reference' or 'copy', got '{memmap_buffer}'")
+        if keep_last is not None and keep_last < 0:
+            raise ValueError(
+                f"`checkpoint.keep_last` must be the number of checkpoints to keep, or `null` to keep all of them, "
+                f"got {keep_last}"
+            )
         self.keep_last = keep_last
         self.memmap_buffer = memmap_buffer
 
