@@ -11,7 +11,7 @@ from torch.utils.data import BatchSampler, DistributedSampler, RandomSampler
 from sheeprl.algos.a2c.loss import policy_loss
 from sheeprl.algos.ppo.agent import PPOAgent, build_agent
 from sheeprl.algos.ppo.loss import entropy_loss, value_loss
-from sheeprl.algos.ppo.utils import bootstrap_truncated, normalize_obs, prepare_obs, test
+from sheeprl.algos.ppo.utils import anneal_lr, bootstrap_truncated, normalize_obs, prepare_obs, test
 from sheeprl.data import ReplayBuffer
 from sheeprl.utils import fs
 from sheeprl.utils.env import get_episode_stats, get_vector_env_cls, make_env
@@ -257,14 +257,6 @@ def main(fabric: Fabric, cfg: dotdict):
             "policy_steps_per_iter value."
         )
 
-    # Linear learning rate scheduler
-    if cfg.algo.anneal_lr:
-        from torch.optim.lr_scheduler import PolynomialLR
-
-        scheduler = PolynomialLR(optimizer=optimizer, total_iters=total_iters, power=1.0)
-        if cfg.checkpoint.resume_from:
-            scheduler.load_state_dict(state["scheduler"])
-
     # Get the first environment observation and start the optimization
     step_data = {}
     next_obs = envs.reset(seed=cfg.seed + rank * cfg.env.num_envs)[0]  # [N_envs, N_obs]
@@ -274,6 +266,8 @@ def main(fabric: Fabric, cfg: dotdict):
         step_data[k] = next_obs[k][np.newaxis]
 
     for iter_num in range(start_iter, total_iters + 1):
+        # The learning rate of the iteration
+        anneal_lr(cfg, optimizer, iter_num, total_iters)
         with torch.inference_mode():
             for _ in range(0, cfg.algo.rollout_steps):
                 policy_step += cfg.env.num_envs * world_size
@@ -407,7 +401,6 @@ def main(fabric: Fabric, cfg: dotdict):
             state = {
                 "agent": agent.state_dict(),
                 "optimizer": optimizer.state_dict(),
-                "scheduler": scheduler.state_dict() if cfg.algo.anneal_lr else None,
                 "iter_num": iter_num * world_size,
                 "batch_size": cfg.algo.per_rank_batch_size * fabric.world_size,
                 "last_log": last_log,
