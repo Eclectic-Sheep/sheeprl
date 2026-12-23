@@ -3,7 +3,6 @@ build, play and train; `sheeprl.core.loop.run` does the rest."""
 
 from __future__ import annotations
 
-import copy
 import warnings
 from dataclasses import dataclass
 from typing import Dict, Iterator, List, Optional, Tuple
@@ -44,6 +43,10 @@ class PPORecurrentState(TrainState):
     # Feature extractor, LSTM, actor and critic
     agent: RecurrentPPOAgent
     optimizer: Optimizer
+    # The clipping and entropy coefficients of the iteration (`anneal`), as tensors: a compiled step doesn't recompile
+    # when they change
+    clip_coef: Tensor
+    ent_coef: Tensor
 
 
 class RecurrentPPOWriter(Writer):
@@ -227,9 +230,6 @@ class PPORecurrent(Algorithm):
             )
         self.steps_per_iteration = cfg.algo.rollout_steps
         self.gae = gae_function(cfg.algo.gae_method)
-        # The values the annealed coefficients start from
-        self.initial_clip_coef = copy.deepcopy(cfg.algo.clip_coef)
-        self.initial_ent_coef = copy.deepcopy(cfg.algo.ent_coef)
 
     def build(
         self, obs_space: gym.spaces.Dict, action_space: gym.Space, schedule: TrainSchedule, log_dir: str
@@ -243,11 +243,13 @@ class PPORecurrent(Algorithm):
         optimizer = hydra.utils.instantiate(cfg.algo.optimizer, params=agent.parameters(), _convert_="all")
         optimizer = self.fabric.setup_optimizers(optimizer)
         self.total_iters = schedule.total_iters
-        # The annealed coefficients of the iteration as tensors: a compiled step doesn't recompile when they change
-        self.clip_coef = torch.tensor(float(cfg.algo.clip_coef), device=self.fabric.device)
-        self.ent_coef = torch.tensor(float(cfg.algo.ent_coef), device=self.fabric.device)
 
-        state = PPORecurrentState(agent=agent, optimizer=optimizer)
+        state = PPORecurrentState(
+            agent=agent,
+            optimizer=optimizer,
+            clip_coef=torch.tensor(float(cfg.algo.clip_coef), device=self.fabric.device),
+            ent_coef=torch.tensor(float(cfg.algo.ent_coef), device=self.fabric.device),
+        )
         # One rollout, whatever `buffer.size`
         return state, rollout_store(self.fabric, cfg, log_dir, cfg.algo.rollout_steps)
 
@@ -263,9 +265,7 @@ class PPORecurrent(Algorithm):
     ) -> Iterator[Dict[str, Tensor]]:
         cfg = self.cfg
         # The learning rate and the coefficients of the iteration
-        anneal(cfg, state.optimizer, iteration, self.total_iters, self.initial_clip_coef, self.initial_ent_coef)
-        self.clip_coef.fill_(cfg.algo.clip_coef)
-        self.ent_coef.fill_(cfg.algo.ent_coef)
+        anneal(cfg, state.optimizer, state.clip_coef, state.ent_coef, iteration, self.total_iters)
         data = rollout.read()
 
         # Estimate returns with GAE (https://arxiv.org/abs/1506.02438)
@@ -365,8 +365,8 @@ class PPORecurrent(Algorithm):
                 batch["values"],
                 batch["returns"],
                 batch["advantages"],
-                self.clip_coef,
-                self.ent_coef,
+                state.clip_coef,
+                state.ent_coef,
                 actions_dim=tuple(int(dim) for dim in state.agent.actions_dim),
                 normalize_advantages=cfg.normalize_advantages,
                 vf_coef=cfg.vf_coef,

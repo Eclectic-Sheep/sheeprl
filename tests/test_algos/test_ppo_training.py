@@ -138,12 +138,16 @@ def test_a_resumed_run_anneals_with_its_own_total_steps(exp):
     if exp == "ppo_recurrent":
         args.append("algo.per_rank_sequence_length=2")
     schedule = []
+    configured = []
 
-    # The values used by the training of every iteration
+    # The values used by the training of every iteration: the coefficient is the one of the training state, which
+    # `train_step` gives to the loss. The annealing leaves the configuration as it is (it used to overwrite
+    # `algo.clip_coef` with the annealed value)
     algorithm = module.PPO if exp == "ppo" else module.PPORecurrent
 
     def recording_end_iteration(self, state, iteration):
-        schedule.append((state.optimizer.param_groups[0]["lr"], self.cfg.algo.clip_coef))
+        schedule.append((state.optimizer.param_groups[0]["lr"], state.clip_coef.item()))
+        configured.append(self.cfg.algo.clip_coef)
         return end_iteration(self, state, iteration)
 
     end_iteration = algorithm.end_iteration
@@ -162,6 +166,7 @@ def test_a_resumed_run_anneals_with_its_own_total_steps(exp):
     finally:
         shutil.rmtree(os.path.join("logs", "runs", root_dir), ignore_errors=True)
     np.testing.assert_allclose(schedule, [(1e-3, 0.2), (5e-4, 0.1), (5e-4, 0.1), (2.5e-4, 0.05)])
+    assert configured == [0.2] * 4
 
 
 def small_on_policy(algo, actions, overrides=(), accelerator="cpu", tmp_path="."):
@@ -215,8 +220,8 @@ def test_the_on_policy_losses_compile_into_single_graphs_without_synchronization
             batch["values"],
             batch["returns"],
             batch["advantages"],
-            algorithm.clip_coef,
-            algorithm.ent_coef,
+            state.clip_coef,
+            state.ent_coef,
             actions_dim=actions_dim,
             normalize_advantages=True,
             vf_coef=cfg.algo.vf_coef,

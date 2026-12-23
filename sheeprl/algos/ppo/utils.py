@@ -9,6 +9,7 @@ import numpy as np
 import torch
 from lightning import Fabric
 from lightning.fabric.wrappers import _FabricModule
+from torch import Tensor
 from torch.optim import Optimizer
 
 from sheeprl.utils.imports import _IS_MLFLOW_AVAILABLE
@@ -25,25 +26,26 @@ MODELS_TO_REGISTER = {"agent"}
 def anneal(
     cfg: dotdict,
     optimizer: Optimizer,
+    clip_coef: Tensor,
+    ent_coef: Tensor,
     iteration: int,
     total_iters: int,
-    initial_clip_coef: float,
-    initial_ent_coef: float,
 ) -> None:
-    """Set the learning rate of `optimizer` and the coefficients `cfg.algo.clip_coef` and `cfg.algo.ent_coef` that
-    `algo.anneal_lr`, `algo.anneal_clip_coef` and `algo.anneal_ent_coef` anneal to their values for the iteration
-    `iteration` (numbered from 1) of `total_iters`: a linear decay from the configured values, to 0 at the end of the
-    training. They depend only on the iteration, so a resumed run follows the schedule of its own `algo.total_steps`
-    (and starts from the values of the iteration it resumes from)."""
+    """Set the learning rate of `optimizer` and, in place, the clipping and entropy coefficients `clip_coef` and
+    `ent_coef` to their values for the iteration `iteration` (numbered from 1) of `total_iters`.
+
+    The ones that `algo.anneal_lr`, `algo.anneal_clip_coef` and `algo.anneal_ent_coef` anneal decay linearly from the
+    configured values (`algo.optimizer.lr`, `algo.clip_coef`, `algo.ent_coef`) to 0 at the end of the training; the
+    coefficients that are not annealed keep the configured values. They depend only on the iteration, so a resumed run
+    follows the schedule of its own `algo.total_steps` (and starts from the values of the iteration it resumes from).
+    The configuration is not changed."""
     # The first iteration uses the configured values
     decay = partial(polynomial_decay, iteration - 1, final=0.0, max_decay_steps=total_iters)
     if cfg.algo.anneal_lr:
         for group in optimizer.param_groups:
             group["lr"] = decay(initial=cfg.algo.optimizer.lr)
-    if cfg.algo.anneal_clip_coef:
-        cfg.algo.clip_coef = decay(initial=initial_clip_coef)
-    if cfg.algo.anneal_ent_coef:
-        cfg.algo.ent_coef = decay(initial=initial_ent_coef)
+    clip_coef.fill_(decay(initial=cfg.algo.clip_coef) if cfg.algo.anneal_clip_coef else cfg.algo.clip_coef)
+    ent_coef.fill_(decay(initial=cfg.algo.ent_coef) if cfg.algo.anneal_ent_coef else cfg.algo.ent_coef)
 
 
 def bootstrap_truncated(
