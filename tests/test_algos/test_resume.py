@@ -237,7 +237,9 @@ def test_a_resumed_dreamer_v3_updates_its_target_critic_with_tau():
 
 @pytest.mark.parametrize("exp", ["ppo", "a2c", "ppo_recurrent"])
 def test_on_policy_run_resumes(exp):
-    # The on-policy configs have no `algo.learning_starts`: the resume warning about it used to raise a `TypeError`
+    # The on-policy configs have no `algo.learning_starts`: the resume warning about it used to raise a `TypeError`.
+    # The annealed learning rate follows the `algo.total_steps` of the resumed run: the first run has 2 iterations, the
+    # resumed one 4, so its last iteration uses 1/4 of the initial value (the one of A2C was never annealed)
     from sheeprl.cli import run
 
     root_dir = f"pytest_resume_{exp}"
@@ -247,6 +249,8 @@ def test_on_policy_run_resumes(exp):
         f"exp={exp}",
         "algo.rollout_steps=4",
         "algo.per_rank_batch_size=4",
+        "algo.anneal_lr=True",
+        "algo.optimizer.lr=0.001",
         f"root_dir={root_dir}",
     ]
     if exp == "ppo_recurrent":
@@ -267,9 +271,11 @@ def test_on_policy_run_resumes(exp):
             ):
                 run()
         resumed = glob.glob(os.path.join("logs", "runs", root_dir, "resumed", "version_*", "checkpoint", "*.ckpt"))
+        assert [os.path.basename(p) for p in resumed] == ["ckpt_32_0.ckpt"]
+        state = torch.load(resumed[0], weights_only=False)
     finally:
         shutil.rmtree(os.path.join("logs", "runs", root_dir), ignore_errors=True)
-    assert [os.path.basename(p) for p in resumed] == ["ckpt_32_0.ckpt"]
+    assert state["optimizer"]["param_groups"][0]["lr"] == pytest.approx(0.001 / 4)
 
 
 def test_a_run_logged_on_a_remote_filesystem_resumes_without_its_local_files(tmp_path):

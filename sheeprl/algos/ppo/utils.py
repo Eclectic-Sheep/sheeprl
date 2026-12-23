@@ -24,6 +24,17 @@ AGGREGATOR_KEYS = {"Rewards/rew_avg", "Game/ep_len_avg", "Loss/value_loss", "Los
 MODELS_TO_REGISTER = {"agent"}
 
 
+def anneal_lr(cfg: dotdict, optimizer: Optimizer, iteration: int, total_iters: int) -> None:
+    """With `algo.anneal_lr`, set the learning rate of `optimizer` to its value for the iteration `iteration` (numbered
+    from 1) of `total_iters`: a linear decay from `algo.optimizer.lr` to 0 at the end of the training. It depends only
+    on the iteration, so a resumed run follows the schedule of its own `algo.total_steps`."""
+    if cfg.algo.anneal_lr:
+        # The first iteration uses the configured value
+        lr = polynomial_decay(iteration - 1, initial=cfg.algo.optimizer.lr, final=0.0, max_decay_steps=total_iters)
+        for group in optimizer.param_groups:
+            group["lr"] = lr
+
+
 def anneal(
     cfg: dotdict,
     optimizer: Optimizer,
@@ -39,9 +50,7 @@ def anneal(
     (and starts from the values of the iteration it resumes from)."""
     # The first iteration uses the configured values
     decay = partial(polynomial_decay, iteration - 1, final=0.0, max_decay_steps=total_iters)
-    if cfg.algo.anneal_lr:
-        for group in optimizer.param_groups:
-            group["lr"] = decay(initial=cfg.algo.optimizer.lr)
+    anneal_lr(cfg, optimizer, iteration, total_iters)
     if cfg.algo.anneal_clip_coef:
         cfg.algo.clip_coef = decay(initial=initial_clip_coef)
     if cfg.algo.anneal_ent_coef:
