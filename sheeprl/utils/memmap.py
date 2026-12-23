@@ -7,7 +7,7 @@ import tempfile
 import warnings
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator, Tuple
+from typing import Any, Iterator, Optional, Tuple
 
 import numpy as np
 from numpy.typing import DTypeLike
@@ -26,7 +26,8 @@ def copied_on_pickle(enabled: bool = True) -> Iterator[None]:
     """The memory-mapped arrays pickled in this context carry their data, not only the path of their file: unpickled
     where the file is missing (e.g. on another node, without a shared filesystem), they write it again from their data
     when they are first used. Where the file exists, they use it, as the arrays pickled outside this context (the run
-    that pickled them can still be writing in it)."""
+    that pickled them can still be writing in it). Their copies (`MemmapArray.copy_to`), which a resumed run uses,
+    always have the pickled data."""
     global _COPIED_ON_PICKLE
     previous, _COPIED_ON_PICKLE = _COPIED_ON_PICKLE, enabled
     try:
@@ -228,6 +229,34 @@ class MemmapArray(np.lib.mixins.NDArrayOperatorsMixin):
                     )
                 out.array = array
             return out
+
+    def copy_to(self, filename: str | os.PathLike, rows: Optional[int] = None) -> MemmapArray:
+        """A copy of this memory-mapped array in the file `filename`, which is overwritten. The data are the ones this
+        array was pickled with (`copied_on_pickle`), if any, otherwise the ones of its file, which is only read.
+
+        Args:
+            filename (str | os.PathLike): the file of the copy. With the file of this array nothing is copied, and the
+                array itself is returned.
+            rows (int, optional): copy only the first `rows` rows, e.g. the ones written so far. The others are 0, and
+                take no space on the disk where the filesystem supports it.
+                Defaults to None (all of them).
+
+        Returns:
+            MemmapArray: the copy, which owns its file.
+        """
+        filename = Path(filename).resolve()
+        if filename == self._filename:
+            return self
+        data = self.__dict__.get("_data")
+        if data is None:
+            data = np.memmap(filename=self._filename, dtype=self._dtype, shape=self._shape, mode="r")
+        filename.parent.mkdir(parents=True, exist_ok=True)
+        written = np.memmap(filename=filename, dtype=self._dtype, shape=self._shape, mode="w+")
+        written[:rows] = data[:rows]
+        del written
+        copy = MemmapArray.__new__(MemmapArray)
+        copy.__setstate__({**self.__getstate__(), "_filename": filename, "_is_temp": False, "_has_ownership": True})
+        return copy
 
     def __del__(self) -> None:
         """Delete the memory-mapped array. If the memory-mapped array has ownership of the file and no other

@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Tuple
 from unittest import mock
 
 import gymnasium as gym
+import numpy as np
 import pytest
 import torch
 
@@ -330,3 +331,35 @@ def test_a_run_resumes_from_its_moved_log_directory():
         shutil.rmtree(os.path.join("logs", "runs", root_dir), ignore_errors=True)
     # The training goes on in iterations 5 to 8, as without the interruption
     assert resumed == (0, 4 * 2)
+
+
+def test_the_runs_resumed_from_one_checkpoint_do_not_share_their_memory_mapped_buffers():
+    # The first run plays 4 iterations; each resumed run plays 4 more, in its own copy of the files of the buffer: they
+    # were written in the files of the first run, by both
+    root_dir = "pytest_resume_memmap"
+    args = ["buffer.checkpoint=True", "buffer.memmap=True", "buffer.size=32", f"root_dir={root_dir}"]
+
+    def files(run_name):
+        folder = os.path.join("logs", "runs", root_dir, run_name, "version_*", "memmap_buffer", "rank_0", "*.memmap")
+        return {os.path.basename(path): np.fromfile(path, np.uint8) for path in glob.glob(folder)}
+
+    try:
+        train("sac", ["algo.total_steps=8", "run_name=first", *args])
+        (ckpt_path,) = glob.glob(os.path.join("logs", "runs", root_dir, "first", "version_*", "checkpoint", "*.ckpt"))
+        first = files("first")
+        resume = ["algo.total_steps=16", f"checkpoint.resume_from={ckpt_path}", *args]
+        for run_name in ("second", "third"):
+            assert train("sac", [f"run_name={run_name}", *resume]) == (0, 4 * 2)
+        after, second, third = files("first"), files("second"), files("third")
+    finally:
+        shutil.rmtree(os.path.join("logs", "runs", root_dir), ignore_errors=True)
+    assert len(first) > 0 and first.keys() == after.keys() == second.keys() == third.keys()
+    assert all(np.array_equal(first[k], after[k]) for k in first)
+    # The buffers of the resumed runs hold the steps of the first one (4 of the 16 rows; the last one is truncated by
+    # the checkpoint), then their own
+    for resumed in (second, third):
+        for k in first.keys() - {"truncated.memmap"}:
+            rows = len(first[k]) // 4
+            assert np.array_equal(resumed[k][:rows], first[k][:rows])
+        assert resumed["actions.memmap"][len(first["actions.memmap"]) // 4 :].any()
+    assert not first["actions.memmap"][len(first["actions.memmap"]) // 4 :].any()

@@ -18,7 +18,7 @@ from torch.utils.data.sampler import BatchSampler
 from sheeprl.algos.droq.agent import DROQAgent, build_agent
 from sheeprl.algos.sac.loss import entropy_loss, policy_loss
 from sheeprl.algos.sac.utils import prepare_obs, test
-from sheeprl.data.buffers import ReplayBuffer
+from sheeprl.data.buffers import ReplayBuffer, load_replay_buffer
 from sheeprl.utils import fs
 from sheeprl.utils.compile import compiled, mark_gradient_step
 from sheeprl.utils.env import get_episode_stats, get_vector_env_cls, make_env
@@ -263,12 +263,7 @@ def main(fabric: Fabric, cfg: dotdict):
         seed=cfg.seed + rank,
     )
     if cfg.checkpoint.resume_from and cfg.buffer.checkpoint:
-        if isinstance(state["rb"], list) and fabric.world_size == len(state["rb"]):
-            rb = state["rb"][fabric.global_rank]
-        elif isinstance(state["rb"], ReplayBuffer):
-            rb = state["rb"]
-        else:
-            raise RuntimeError(f"Given {len(state['rb'])}, but {fabric.world_size} processes are instantiated")
+        rb = load_replay_buffer(fabric, state["rb"], fs.memmap_dir(cfg, log_dir, fabric.global_rank))
 
     # Global variables
     last_train = 0

@@ -40,7 +40,7 @@ from sheeprl.algos.dreamer_v3.loss import categorical_kl
 from sheeprl.algos.dreamer_v3_5.agent import Actor, build_agent
 from sheeprl.algos.dreamer_v3_5.loss import TwoHot, binary_loss, lambda_return, mse, symlog_mse
 from sheeprl.algos.dreamer_v3_5.utils import Moments, prepare_obs, test
-from sheeprl.data.buffers import EnvIndependentReplayBuffer, SequentialReplayBuffer, get_tensor
+from sheeprl.data.buffers import EnvIndependentReplayBuffer, SequentialReplayBuffer, get_tensor, load_replay_buffer
 from sheeprl.envs.wrappers import RestartOnException
 from sheeprl.utils import fs
 from sheeprl.utils.compile import compiled, mark_gradient_step
@@ -637,12 +637,7 @@ def main(fabric: Fabric, cfg: dotdict):
         seed=cfg.seed + rank,
     )
     if cfg.checkpoint.resume_from and cfg.buffer.checkpoint:
-        if isinstance(state["rb"], list) and fabric.world_size == len(state["rb"]):
-            rb = state["rb"][fabric.global_rank]
-        elif isinstance(state["rb"], EnvIndependentReplayBuffer):
-            rb = state["rb"]
-        else:
-            raise RuntimeError(f"Given {len(state['rb'])}, but {fabric.world_size} processes are instantiated")
+        rb = load_replay_buffer(fabric, state["rb"], fs.memmap_dir(cfg, log_dir, fabric.global_rank))
     # The steps added to the buffer of every environment: they identify the steps whose latent states are written back
     counters = step_counters(rb)
 

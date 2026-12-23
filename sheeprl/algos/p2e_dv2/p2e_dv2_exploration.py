@@ -27,7 +27,7 @@ from sheeprl.algos.dreamer_v2.utils import (
     test,
 )
 from sheeprl.algos.p2e_dv2.agent import build_agent
-from sheeprl.data.buffers import EnvIndependentReplayBuffer, EpisodeBuffer
+from sheeprl.data.buffers import EpisodeBuffer, load_replay_buffer
 from sheeprl.utils import fs
 from sheeprl.utils.distribution import entropy as policy_entropy
 from sheeprl.utils.env import get_episode_stats, get_vector_env_cls, make_env
@@ -572,12 +572,7 @@ def main(fabric: Fabric, cfg: dotdict):
     # Local data
     rb = build_buffer(fabric, cfg, log_dir, dry_run_size=4)
     if cfg.checkpoint.resume_from and cfg.buffer.checkpoint:
-        if isinstance(state["rb"], list) and world_size == len(state["rb"]):
-            rb = state["rb"][fabric.global_rank]
-        elif isinstance(state["rb"], (EnvIndependentReplayBuffer, EpisodeBuffer)):
-            rb = state["rb"]
-        else:
-            raise RuntimeError(f"Given {len(state['rb'])}, but {world_size} processes are instantiated")
+        rb = load_replay_buffer(fabric, state["rb"], fs.memmap_dir(cfg, log_dir, fabric.global_rank))
 
     # Global variables
     train_step = 0
