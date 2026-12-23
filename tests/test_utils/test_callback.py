@@ -39,3 +39,19 @@ def test_a_memory_mapped_checkpoint_keeps_the_truncation_of_its_last_step(tmp_pa
     assert all(np.asarray(b.buffer["truncated"])[2, :, 0].tolist() == [0] * b.n_envs for b in buffers)
     loaded_buffers = loaded.buffer if env_independent else [loaded]
     assert all(b["truncated"][2, :, 0].tolist() == [1] * b.n_envs for b in loaded_buffers)
+
+
+@pytest.mark.parametrize("keep_last, kept", [(None, [1, 2, 3]), (0, [1, 2, 3]), (2, [2, 3]), (5, [1, 2, 3])])
+def test_the_last_checkpoints_are_kept(tmp_path, keep_last, kept):
+    callback = CheckpointCallback(keep_last=keep_last)
+    for step in (1, 2, 3):
+        (tmp_path / f"ckpt_{step}_0.ckpt").touch()
+        if callback.keep_last:
+            callback._delete_old_checkpoints(str(tmp_path))
+    assert sorted(path.name for path in tmp_path.iterdir()) == [f"ckpt_{step}_0.ckpt" for step in kept]
+
+
+def test_a_negative_number_of_checkpoints_to_keep_is_rejected():
+    # `keep_last=-1` deleted every checkpoint, the one just saved too
+    with pytest.raises(ValueError, match="`checkpoint.keep_last` must be the number of checkpoints to keep"):
+        CheckpointCallback(keep_last=-1)
