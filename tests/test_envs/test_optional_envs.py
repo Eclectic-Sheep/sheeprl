@@ -97,3 +97,31 @@ def test_the_episodes_of_dmc_are_reproducible_after_the_first_one(import_wrapper
 
     np.testing.assert_array_equal(episodes(1), episodes(1))
     assert len(np.unique(np.concatenate((episodes(1), episodes(2))))) == 12
+
+
+def test_the_sticky_jump_of_minedojo_lasts_until_another_action_of_its_group(import_wrapper):
+    # The jump is repeated while no jump, sneak or sprint is chosen (index 2 of the converted actions), as said in its
+    # comment. The movement was checked instead (index 0): moving forward stopped the jump
+    module = import_wrapper(
+        "sheeprl.envs.minedojo",
+        "_IS_MINEDOJO_AVAILABLE",
+        {
+            "minedojo": {},
+            "minedojo.tasks": {"ALL_TASKS_SPECS": {}},
+            "minedojo.sim": {"ALL_CRAFT_SMELT_ITEMS": [], "ALL_ITEMS": []},
+            "minedojo.sim.wrappers": {},
+            "minedojo.sim.wrappers.ar_nn": {"ARNNWrapper": object},
+        },
+    )
+
+    def converted(*actions):
+        env = module.MineDojoWrapper.__new__(module.MineDojoWrapper)
+        env.__dict__.update(_sticky_attack=0, _sticky_attack_counter=0, _sticky_jump=3, _sticky_jump_counter=0)
+        return [env._convert_action(np.array([action, 0, 0]))[:3].tolist() for action in actions]
+
+    noop, forward, left, jump_forward, sneak_forward = 0, 1, 3, 5, 6
+    jumps = {tuple(module.ACTION_MAP[a][:3]) for a in (jump_forward, sneak_forward)}
+    assert jumps == {(1, 0, 1), (1, 0, 2)}
+    assert converted(jump_forward, forward, forward, forward) == [[1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 0, 0]]
+    assert converted(jump_forward, left, noop, noop) == [[1, 0, 1], [0, 1, 1], [1, 0, 1], [0, 0, 0]]
+    assert converted(jump_forward, sneak_forward, noop) == [[1, 0, 1], [1, 0, 2], [0, 0, 0]]
