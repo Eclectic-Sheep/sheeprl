@@ -76,3 +76,24 @@ def test_the_crafter_environments_play_their_own_worlds_after_the_first_episode(
     first, second = worlds(1), worlds(2)
     assert len({*first, *second}) == 6
     assert worlds(1) == first
+
+
+def test_the_episodes_of_dmc_are_reproducible_after_the_first_one(import_wrapper):
+    # The reset at the end of an episode has no seed: it gave the task new random numbers, not seeded
+    module = import_wrapper(
+        "sheeprl.envs.dmc",
+        "_IS_DMC_AVAILABLE",
+        {"dm_control": {"suite": None}, "dm_env": {"specs": None}},
+    )
+
+    def episodes(seed):
+        env = module.DMCWrapper.__new__(module.DMCWrapper)
+        task = SimpleNamespace(_random=None)
+        env.env = SimpleNamespace(
+            task=task, reset=lambda: SimpleNamespace(observation={"state": task._random.uniform(size=2)})
+        )
+        env._from_pixels, env._from_vectors = False, True
+        return np.stack([env.reset(seed=s)[0]["state"] for s in (seed, None, None)])
+
+    np.testing.assert_array_equal(episodes(1), episodes(1))
+    assert len(np.unique(np.concatenate((episodes(1), episodes(2))))) == 12
