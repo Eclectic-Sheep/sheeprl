@@ -102,7 +102,7 @@ def test_resumed_run_plays_no_random_actions_after_learning_starts(name, buffer_
         assert resumed == (0, 3 * 2)
 
 
-@pytest.mark.parametrize("exp", ["ppo", "ppo_recurrent"])
+@pytest.mark.parametrize("exp", ["ppo", "ppo_recurrent", "a2c"])
 def test_on_policy_run_resumes(exp):
     # The on-policy configs have no `algo.learning_starts`: the resume warning about it used to raise a `TypeError`.
     # The annealed values follow the `algo.total_steps` of the resumed run: the first run has 2 iterations, the
@@ -120,8 +120,8 @@ def test_on_policy_run_resumes(exp):
         "algo.per_rank_batch_size=4",
         "algo.anneal_lr=True",
         "algo.optimizer.lr=0.001",
-        "algo.anneal_clip_coef=True",
-        "algo.clip_coef=0.2",
+        # A2C has no clipping coefficient
+        *(["algo.anneal_clip_coef=True", "algo.clip_coef=0.2"] if exp != "a2c" else []),
         f"root_dir={root_dir}",
     ]
     try:
@@ -142,4 +142,5 @@ def test_on_policy_run_resumes(exp):
         shutil.rmtree(os.path.join("logs", "runs", root_dir), ignore_errors=True)
     assert state["optimizer"]["param_groups"][0]["lr"] == pytest.approx(0.001 / 4)
     # The annealed coefficients are fields of the training state, saved in the checkpoint
-    assert state["clip_coef"].item() == pytest.approx(0.2 / 4)
+    if exp != "a2c":
+        assert state["clip_coef"].item() == pytest.approx(0.2 / 4)

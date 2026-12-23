@@ -12,12 +12,12 @@ import torch
 from lightning.fabric import Fabric
 from torch import Tensor
 from torch.optim import Optimizer
-from torch.optim.lr_scheduler import PolynomialLR
 
 from sheeprl.algos.a2c.loss import policy_loss
 from sheeprl.algos.ppo.agent import PPOAgent, PPOPolicy, build_agent
 from sheeprl.algos.ppo.loss import entropy_loss, value_loss
 from sheeprl.algos.ppo.ppo import PPOWriter
+from sheeprl.algos.ppo.utils import anneal_lr
 from sheeprl.core import (
     Algorithm,
     ReplayStore,
@@ -40,8 +40,6 @@ class A2CState(TrainState):
     # Feature extractor, actor and critic
     agent: PPOAgent
     optimizer: Optimizer
-    # Created with `algo.anneal_lr`, but never stepped: the learning rate is not annealed
-    scheduler: Optional[PolynomialLR]
 
 
 def a2c_loss(
@@ -102,9 +100,9 @@ class A2C(Algorithm):
 
         optimizer = hydra.utils.instantiate(cfg.algo.optimizer, params=agent.parameters(), _convert_="all")
         optimizer = self.fabric.setup_optimizers(optimizer)
-        scheduler = PolynomialLR(optimizer, total_iters=schedule.total_iters, power=1.0) if cfg.algo.anneal_lr else None
+        self.total_iters = schedule.total_iters
 
-        state = A2CState(agent=agent, optimizer=optimizer, scheduler=scheduler)
+        state = A2CState(agent=agent, optimizer=optimizer)
         return state, rollout_store(self.fabric, cfg, log_dir, cfg.buffer.size)
 
     def policy(self, state: A2CState) -> PPOPolicy:
@@ -120,6 +118,8 @@ class A2C(Algorithm):
     ) -> Iterator[List[Dict[str, Tensor]]]:
         """One batch per iteration: the minibatches of the whole rollout, whose gradients `train_step` accumulates."""
         cfg = self.cfg
+        # The learning rate of the iteration
+        anneal_lr(cfg, state.optimizer, iteration, self.total_iters)
         data = rollout.read()
 
         # Estimate returns with GAE (https://arxiv.org/abs/1506.02438)
