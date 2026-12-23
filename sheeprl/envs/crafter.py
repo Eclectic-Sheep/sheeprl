@@ -54,7 +54,10 @@ class CrafterWrapper(gym.Env):
     def reset(
         self, *, seed: Optional[int] = None, options: Optional[Dict[str, Any]] = None
     ) -> Tuple[Any, Dict[str, Any]]:
-        self.env._seed = seed
+        # Crafter draws the world of an episode from its seed and the number of the episode: a reset without a seed (the
+        # ones at the end of the episodes) keeps the seed of the environment
+        if seed is not None:
+            self.env._seed = seed
         obs = self.env.reset()
         return self._convert_obs(obs), {}
 
